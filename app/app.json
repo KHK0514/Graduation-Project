@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "방주 데모",
+    "slug": "ark-demo",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#141915",
+    "android": {
+      "package": "com.samwiilche.arkdemo",
+      "permissions": ["android.permission.health.READ_STEPS"]
+    },
+    "plugins": [
+      "react-native-health-connect",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ]
+  }
+}
