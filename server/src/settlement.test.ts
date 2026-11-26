@@ -222,3 +222,38 @@ test('이미 정산한 구간과 겹치는 걸음은 거부', () => {
   assert.equal(r.chargedUnits, 0);
   assert.ok(r.summary.rejectReasons.includes('OVERLAP'));
 });
+
+test('회귀: 마지막 동기화 30초 전부터의 구간도 겹침으로 거부 (데모의 60초 여유 버그)', () => {
+  const last = new Date(T0.getTime() + H);
+  const r = settle(
+    base({
+      lastStepSyncAt: last,
+      now: new Date(last.getTime() + 60_000),
+      steps: { raw: 500, from: new Date(last.getTime() - 30_000), to: new Date(last.getTime() + 60_000) },
+    }),
+  );
+  assert.equal(r.chargedUnits, 0);
+  assert.ok(r.summary.rejectReasons.includes('OVERLAP'));
+  assert.equal(r.lastStepSyncAt.getTime(), last.getTime());
+});
+
+test('마지막 동기화 시각에서 정확히 이어지는 구간은 인정', () => {
+  const last = new Date(T0.getTime() + H);
+  const r = settle(
+    base({
+      lastStepSyncAt: last,
+      now: new Date(last.getTime() + 60_000),
+      steps: { raw: 500, from: last, to: new Date(last.getTime() + 60_000) },
+    }),
+  );
+  assert.equal(r.chargedUnits, 500);
+  assert.deepEqual(r.summary.rejectReasons, []);
+});
+
+test('시계 오차: to가 서버 시각보다 60초 이내로 앞서면 인정, 넘으면 거부', () => {
+  const now = new Date(T0.getTime() + H);
+  const ok = settle(base({ now, steps: { raw: 100, from: T0, to: new Date(now.getTime() + 30_000) } }));
+  assert.equal(ok.chargedUnits, 100);
+  const ng = settle(base({ now, steps: { raw: 100, from: T0, to: new Date(now.getTime() + 120_000) } }));
+  assert.ok(ng.summary.rejectReasons.includes('FUTURE_TIME'));
+});

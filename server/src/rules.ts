@@ -24,6 +24,9 @@ export const DAILY_STEP_ENERGY_CAP = 150 * UNITS_PER_WH;
 /** 시간당 인정 걸음 상한 */
 export const MAX_STEPS_PER_HOUR = 12_000;
 
+/** 걸음 구간 끝(to)이 서버 시각보다 이만큼까지 앞서는 것은 폰 시계 오차로 보고 허용 */
+export const CLOCK_SKEW_TOLERANCE_MS = 60_000;
+
 /** 상태 기준: 잔여 30% 이하 → LOW_POWER */
 export const LOW_POWER_RATIO = 0.3;
 

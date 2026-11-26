@@ -10,6 +10,7 @@ import {
   AnimalState,
   ArkStatus,
   BASE_CONSUME_PER_HOUR,
+  CLOCK_SKEW_TOLERANCE_MS,
   DAILY_STEP_ENERGY_CAP,
   DORMANT_EVERY_HOURS,
   LOW_POWER_RATIO,
@@ -181,10 +182,11 @@ export function settle(input: SettleInput): SettleOutput {
     const { raw, from, to } = input.steps;
     if (!Number.isFinite(raw) || raw < 0 || to.getTime() < from.getTime()) {
       rejectReasons.push('INVALID_INPUT');
-    } else if (from.getTime() < input.lastStepSyncAt.getTime() - 60_000) {
-      // 이미 정산한 구간과 겹침 → 중복 반영 방지
+    } else if (from.getTime() < input.lastStepSyncAt.getTime()) {
+      // 이미 정산한 구간과 겹침 → 중복 반영 방지 (REQ-F-02)
+      // 여유를 두면 짧은 구간을 새 requestId로 다시 보낼 때 중복 충전된다. 시계 오차 허용은 아래 to 검사에만 둔다.
       rejectReasons.push('OVERLAP');
-    } else if (to.getTime() > now.getTime() + 60_000) {
+    } else if (to.getTime() > now.getTime() + CLOCK_SKEW_TOLERANCE_MS) {
       rejectReasons.push('FUTURE_TIME');
     } else {
       const hours = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / HOUR));
