@@ -20,7 +20,7 @@
 
 | 영역 | 기술 |
 |---|---|
-| 서버 | **Node.js 20+**, TypeScript, Express, mysql2 |
+| 서버 | **Node.js 22+** (20은 2026-04 지원 종료), TypeScript, Express, mysql2, zod(요청 검증) |
 | DB | **MySQL 8.4 LTS** (팀 전체 통일. MariaDB 사용 금지) |
 | 앱 | React Native (Expo, **dev build**), TypeScript, Android 전용 |
 | 걸음 | `react-native-health-connect` (Expo Go 불가) |
@@ -46,11 +46,14 @@ server/
     hatch.ts            부화 확률·천장 계산: 순수 함수 (난수는 인자로 주입)
     *.test.ts           단위 테스트
     db.ts               커넥션 풀, withTx 트랜잭션 헬퍼
-    services/           DB 읽기·쓰기 (ark, auth, incubator, weather, notification …)
-    routes/             Express 라우터 (도메인별)
-    middleware/         인증, 요청 검증, 오류 처리
+    errors.ts           AppError (status, code, 한국어 message)
+    services/           DB 읽기·쓰기 (ark, debug, auth, incubator, weather, notification …)
+    routes/             Express 라우터 (도메인별) + zod 요청 스키마
+    middleware/         인증(지금은 demoUser), 요청 검증(validate), 오류 처리
     jobs/               날씨 수집 배치, 알림 스케줄러, 오래된 데이터 삭제
-    index.ts
+    app.ts              Express 앱 구성 (테스트에서 DB 없이 띄움)
+    index.ts            서버 실행
+  scripts/              migrate.js, reset-db.js (공통 코드 migrator.js)
 app/
   App.tsx
   src/

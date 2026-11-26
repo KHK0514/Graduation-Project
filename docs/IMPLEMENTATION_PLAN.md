@@ -3,21 +3,30 @@
 `CLAUDE.md`의 규칙을 전제로 한다. 요구사항 원본은 Notion 「삼위일체_설계보고서」이며 ID(REQ-F-xx, UC-xx)로 부른다.
 단계는 위에서부터 순서대로 진행하고, 각 단계의 "완료 기준"을 모두 만족하면 다음 단계로 넘어간다.
 
-## 0. 현재 상태 (데모)
+## 0. 현재 상태 (1단계 완료)
 
 검증 완료:
-- 정산 엔진 + 단위 테스트 15개 통과
-- Express + MySQL 연동, 시연 시나리오 전체 동작 확인
-- API: `GET /api/ark`, `POST /api/sync`, `POST /api/ark/power-saving`, `POST /api/animals/:id/wake`, `GET /api/rules`, `/api/debug/*`
-- 테이블: TB_USER, TB_ARK, TB_ANIMAL_DICT, TB_USER_ANIMAL, TB_CODEX, TB_STEP_SYNC, TB_ENERGY_LOG
+- 정산 엔진 단위 테스트 24개 + API 입구(요청 검증) 테스트 12개 통과 (`npm test`)
+- Express + MySQL 연동, 시연 시나리오 동작
+- API: `GET /api/ark`, `POST /api/sync`, `POST /api/ark/power-saving`, `POST /api/animals/:id/wake`, `GET /api/rules`, `GET /api/health`, `/api/debug/*`
+- 테이블: TB_USER, TB_ARK, TB_ANIMAL_DICT, TB_USER_ANIMAL, TB_CODEX, TB_STEP_SYNC, TB_ENERGY_LOG (+ TB_SCHEMA_MIGRATIONS)
+- DB는 `db:migrate`(마이그레이션만) / `db:reset`(개발용 전체 초기화 + 시드)
 
-데모의 단순화 (정식 버전에서 바꿀 것):
-- 로그인 없음, 사용자 1번 고정 (`X-User-Id`)
-- 날씨는 `TB_USER.weather_type` 하나, 정산 구간 전체에 현재 날씨 하나 적용
-- 걸음은 구간 합계 하나로 전송 (시간대별 아님)
+아직 남은 데모의 단순화 (이후 단계에서 바꿀 것):
+- 로그인 없음, 사용자 1번 고정 (`X-User-Id`, `middleware/user.ts`) → 2단계
+- 날씨는 `TB_USER.weather_type` 하나, 정산 구간 전체에 현재 날씨 하나 적용 → 3단계
+- 걸음은 구간 합계 하나로 전송 (시간대별 아님) → 6단계
 - 부화기·수동 발전·푸시 알림·튜토리얼·권한 흐름 없음
-- `db:init`이 매번 DB를 지우고 다시 만듦
-- 앱은 빌드·실행 미확인, 단일 화면
+- 앱은 빌드·실행 미확인, 단일 화면. `app/`에 package.json이 없어 별도 Expo 프로젝트에 복사해서 실행 → 2단계 전에 이전
+
+데모에서 발견해 고친 버그 (회귀 테스트 있음):
+- 정산을 18초보다 자주 하면 반올림으로 소모가 0이 됨 → 소모한 만큼의 시간만 정산하고 자투리는 이월 (`settledUntil`)
+- 방전 72시간 이후 접속할 때마다 남은 동물이 새로 동면→이탈 (자주 접속할수록 더 많이 떠남) → 이번 방전 중 떠난 동물도 동면 수에 셈
+- 걸음 겹침 검사의 60초 여유로 짧은 구간이 중복 충전됨 → 여유 제거, 시계 오차 허용은 `to` 미래 검사에만
+- `TB_STEP_SYNC`의 PK가 `request_id` 단독이라 사용자끼리 ID가 겹치면 500 → `(user_id, request_id)`
+- 같은 `requestId` 동시 요청 시 두 번째가 500 → 사용자 행을 먼저 잠근 뒤 중복 확인
+- 디버그 API가 환경 변수 없으면 켜짐 → `ENABLE_DEBUG_API=true`일 때만
+- 깨진 JSON에 500, 절전 `on: "false"`가 켜짐 → zod 요청 검증 + 400
 
 ## 보고서와 다른 점 (팀 결정)
 
@@ -44,21 +53,33 @@
 
 ---
 
-## 1단계: 기반 정리
+## 1단계: 기반 정리 ✅
 
 목표: 기능을 얹기 전에 데모 코드를 정식 구조로 옮긴다.
 
 1. Git 저장소: `server/`, `app/`, `docs/`, 루트 `CLAUDE.md`, `.gitignore`(`node_modules/`, `.env`, `dist/`).
 2. 마이그레이션
    - `sql/schema.sql` → `sql/migrations/001_init.sql` (DROP·INSERT 제거), 데모 데이터는 `sql/seed/dev_seed.sql`.
-   - `TB_SCHEMA_MIGRATIONS(version, applied_at)` + `scripts/migrate.js` + `npm run db:migrate`.
-   - 데모 `db:init`은 `db:reset`(개발용 초기화)으로 이름을 바꿔 남긴다.
-3. 서버 폴더를 `services/`, `routes/`, `middleware/`, `jobs/`로 나눈다. 동작은 바꾸지 않는다.
-4. 요청 검증 미들웨어 (본문 타입·범위).
+   - `TB_SCHEMA_MIGRATIONS(version, file_name, checksum, applied_at)` + `scripts/migrate.js` + `npm run db:migrate`.
+     이미 적용한 파일이 바뀌면(체크섬 불일치, 줄바꿈 차이는 무시) 멈춘다.
+   - 데모 `db:init`은 `db:reset`(개발용 초기화)으로 이름을 바꿔 남긴다. `NODE_ENV=production`이면 거부.
+3. 서버 폴더를 `services/`, `routes/`, `middleware/`로 나눈다 (`jobs/`는 3단계에서 첫 배치와 함께). 앱 구성은 `app.ts`, 실행은 `index.ts`.
+4. 요청 검증 미들웨어: zod 스키마(`middleware/validate.ts`, 오류 문장 한국어). 실패 시 400 `INVALID_REQUEST`, 깨진 JSON은 400 `INVALID_JSON`.
 5. 겹침 검사 60초 여유 버그 수정 + 회귀 테스트.
 6. 앱 `app.json`의 `minSdkVersion`을 28(Android 9)로.
+7. (추가) 데모 정산 버그 2개 수정: 반올림 소모 누락, 72시간 이후 이탈 수 불일치. Node 최소 버전 22.
 
 완료 기준: 빈 DB에서 `db:migrate` → `db:reset`으로 데모 초기 상태가 되고, 기존 테스트 + 새 테스트 통과, 데모 시연 시나리오가 그대로 동작.
+
+## 2단계 전: 앱 프로젝트 이전
+
+`app/`에는 아직 package.json이 없어 README 안내대로 별도 Expo 프로젝트에 파일을 복사해 실행한다.
+2단계의 구글 로그인은 네이티브 라이브러리가 필요하므로, 그 전에 팀원 A가 빌드 중인 프로젝트를 `app/`으로 옮긴다.
+
+1. 팀원 A의 Expo SDK 버전 확인 → `app/package.json`, `tsconfig.json`, `babel.config.js`(필요 시)를 저장소에 추가.
+2. `app/`에서 `npx expo prebuild --clean` → `npx expo run:android`로 빌드 확인 (dev build).
+3. Health Connect 권한 요청 동작 확인 (라이브러리 버전에 따라 MainActivity 권한 delegate 설정이 필요할 수 있음).
+4. README의 앱 실행 방법을 `app/` 기준으로 바꾼다.
 
 ## 2단계: 구글 로그인과 회원 (REQ-F-12, REQ-F-16, REQ-N-04)
 

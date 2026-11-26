@@ -63,16 +63,18 @@ ark-demo/
 
 ## 1. 서버 실행 (팀원 B)
 
-준비물: Node.js 20 이상, MySQL 8
+준비물: Node.js 22 이상, MySQL 8.4
 
 ```bash
 cd server
 npm install
 cp .env.example .env        # DB 비밀번호 입력
-npm run db:init             # ark_demo DB 생성 + 데모 데이터 (기존 데이터는 지워짐)
-npm test                    # 정산 규칙 테스트 15개
+npm run db:reset            # 개발용: DB를 지우고 마이그레이션 + 데모 데이터 (기존 데이터는 지워짐)
+npm test                    # 정산 규칙·API 검증 테스트
 npm run dev                 # http://localhost:4000/api/health
 ```
+
+데이터를 지우지 않고 새 마이그레이션만 적용할 때는 `npm run db:migrate`.
 
 확인:
 
@@ -97,7 +99,7 @@ curl -X POST http://localhost:4000/api/debug/advance   -H "Content-Type: applica
 | POST | `/api/debug/weather` | 시연: 날씨 `{ type: CLEAR·CLOUDY·RAIN·SNOW·HEAT·ALERT }` |
 | POST | `/api/debug/reset` | 시연: 처음 상태로 |
 
-`/api/debug/*`는 `.env`의 `ENABLE_DEBUG_API=false`로 끌 수 있습니다. 테스터 배포 때는 반드시 끄세요.
+`/api/debug/*`는 `.env`에 `ENABLE_DEBUG_API=true`가 있을 때만 켜집니다. 테스터 배포 때는 반드시 `false`로 두세요.
 
 ### 구현된 규칙
 
@@ -219,4 +221,4 @@ npx expo run:android
 | MySQL Workbench가 MariaDB 접속 중 오류로 꺼짐 | Workbench는 MariaDB와 호환이 좋지 않음. MariaDB는 HeidiSQL 사용 |
 | `EADDRINUSE :::4000` | 서버가 이미 켜져 있음. 기존 창에서 Ctrl+C |
 
-명령은 한 줄씩 입력하고, 프롬프트(`C:\...\server>`)가 다시 나온 뒤 다음 줄을 입력하세요. `npm run db:init`은 데이터를 지우므로 처음 한 번(또는 초기화할 때)만 실행합니다.
+명령은 한 줄씩 입력하고, 프롬프트(`C:\...\server>`)가 다시 나온 뒤 다음 줄을 입력하세요. `npm run db:reset`은 데이터를 지우므로 처음 한 번(또는 초기화할 때)만 실행합니다.
