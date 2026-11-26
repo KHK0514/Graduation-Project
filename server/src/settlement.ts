@@ -35,6 +35,11 @@ export interface AnimalRef {
   id: number;
   name: string;
   state: AnimalState;
+  /**
+   * 마지막 상태 변경 시각. LEFT 동물은 반드시 넣는다.
+   * 이번 방전 중에 떠난 동물을 "이미 동면한 마리 수"에 세기 위해 쓴다.
+   */
+  stateChangedAt?: Date;
 }
 
 export interface StepInput {
@@ -52,7 +57,7 @@ export interface SettleInput {
   steps: StepInput | null;
   /** 오늘(KST) 이미 걸음으로 충전한 양 (일일 상한 계산용) */
   chargedTodayUnits: number;
-  /** 보유 동물. 앞쪽부터 먼저 동면에 들어간다. */
+  /** 보유 동물 (LEFT 포함). 앞쪽부터 먼저 동면에 들어간다. */
   animals: AnimalRef[];
 }
 
@@ -81,6 +86,12 @@ export interface SettleSummary {
 
 export interface SettleOutput {
   ark: ArkState;
+  /**
+   * 소모 계산에 반영한 마지막 시각 (다음 정산의 lastSettledAt).
+   * 1unit(0.01Wh)이 안 되는 자투리 시간은 버리지 않고 다음 정산으로 넘긴다.
+   * 이렇게 하지 않으면 자주 정산할수록 반올림으로 소모가 사라진다.
+   */
+  settledUntil: Date;
   /** 이번 정산에서 인정된 걸음 구간의 끝 (다음 조회 시작점) */
   lastStepSyncAt: Date;
   acceptedSteps: number;
@@ -105,13 +116,19 @@ export function settle(input: SettleInput): SettleOutput {
   const elapsedMs = Math.max(0, now.getTime() - input.lastSettledAt.getTime());
   const ratePerHour =
     BASE_CONSUME_PER_HOUR * weatherRule.consumeRate * (ark.powerSaving ? POWER_SAVING_RATE : 1);
-  const wantConsume = Math.round((elapsedMs / HOUR) * ratePerHour);
+  // 소모는 정수 unit으로 내림하고, 그만큼의 시간만 정산한 것으로 본다 (나머지는 이월)
+  const wantConsume = Math.floor((elapsedMs / HOUR) * ratePerHour);
   const consumedUnits = Math.min(ark.energy, wantConsume);
+  let settledUntil = now;
 
   if (ark.energy > 0 && wantConsume >= ark.energy) {
-    // 이번 구간 도중에 방전됨 → 방전 시작 시각을 계산해서 기록
+    // 이번 구간 도중에 방전됨 → 방전 시작 시각을 계산해서 기록. 방전 이후는 소모가 없으니 now까지 정산 완료
     const hoursToZero = ark.energy / ratePerHour;
     ark.blackoutSince = new Date(input.lastSettledAt.getTime() + hoursToZero * HOUR);
+  } else if (ark.energy > 0) {
+    // consumedUnits 만큼에 해당하는 시간만 진행 (ceil이어도 elapsedMs를 넘지 않음)
+    const usedMs = Math.ceil((consumedUnits / ratePerHour) * HOUR);
+    settledUntil = new Date(input.lastSettledAt.getTime() + Math.min(usedMs, elapsedMs));
   }
   ark.energy -= consumedUnits;
   if (ark.energy <= 0) {
@@ -127,7 +144,12 @@ export function settle(input: SettleInput): SettleOutput {
     const states = new Map(input.animals.map((a) => [a.id, a.state]));
 
     const targetDormant = Math.floor(blackoutHours / DORMANT_EVERY_HOURS);
-    let dormantNow = input.animals.filter((a) => a.state === 'DORMANT').length;
+    // 이번 방전 중에 동면했다가 이미 떠난 동물도 센다.
+    // 세지 않으면 72시간 이후 접속할 때마다 남은 동물이 새로 동면→이탈해서, 자주 접속할수록 더 많이 떠난다.
+    const since = ark.blackoutSince.getTime();
+    let dormantNow = input.animals.filter(
+      (a) => a.state === 'DORMANT' || (a.state === 'LEFT' && (a.stateChangedAt?.getTime() ?? -Infinity) >= since),
+    ).length;
     for (const a of input.animals) {
       if (dormantNow >= targetDormant) break;
       if (states.get(a.id) === 'ACTIVE') {
@@ -201,6 +223,7 @@ export function settle(input: SettleInput): SettleOutput {
 
   return {
     ark,
+    settledUntil,
     lastStepSyncAt,
     acceptedSteps,
     chargedUnits,

@@ -133,6 +133,84 @@ test('배터리 최대 200Wh 초과분은 버림', () => {
   assert.ok(r.summary.rejectReasons.includes('BATTERY_FULL'));
 });
 
+// ---------------------------------------------------------------------------
+// 회귀 테스트: 정산 빈도에 따라 결과가 달라지면 안 된다 (REQ-N-02)
+// ---------------------------------------------------------------------------
+
+/** 여러 번 접속한 것처럼 정산을 이어서 실행한다. 서비스 계층과 같은 방식으로 다음 입력을 만든다. */
+function settleAt(hours: number[], init: Partial<SettleInput> = {}) {
+  let input = base(init);
+  let consumed = 0;
+  for (const h of hours) {
+    const now = new Date(T0.getTime() + h * H);
+    const r = settle({ ...input, now });
+    consumed += r.consumedUnits;
+    const animals = input.animals.map((a) => {
+      const c = r.summary.animalChanges.find((x) => x.id === a.id);
+      return c ? { ...a, state: c.to, stateChangedAt: now } : a;
+    });
+    input = { ...input, ark: r.ark, lastSettledAt: r.settledUntil, animals };
+  }
+  return { consumed, ark: input.ark, animals: input.animals };
+}
+
+test('10초마다 정산해도 1시간에 정확히 1Wh 소모 (반올림으로 소모가 사라지지 않음)', () => {
+  const checkpoints = Array.from({ length: 360 }, (_, i) => ((i + 1) * 10) / 3600);
+  const { consumed } = settleAt(checkpoints);
+  assert.equal(consumed, 100);
+});
+
+test('1unit이 안 되는 짧은 경과 시간은 다음 정산으로 이월', () => {
+  const now = new Date(T0.getTime() + 20_000); // 20초 = 0.56unit
+  const r = settle(base({ now }));
+  assert.equal(r.consumedUnits, 0);
+  assert.equal(r.settledUntil.getTime(), T0.getTime()); // 20초는 아직 정산하지 않은 것으로 남김
+});
+
+test('구간 도중 방전되면 정산 시점까지 모두 정산한 것으로 처리', () => {
+  const ark = { energy: 500, maxEnergy: 20000, status: 'LOW_POWER' as const, powerSaving: false, blackoutSince: null };
+  const now = new Date(T0.getTime() + 10 * H);
+  const r = settle(base({ ark, now }));
+  assert.equal(r.settledUntil.getTime(), now.getTime());
+});
+
+test('방전 72시간 이후 이탈 수는 접속 횟수와 무관', () => {
+  const ark = { energy: 0, maxEnergy: 20000, status: 'BLACKOUT' as const, powerSaving: false, blackoutSince: T0 };
+  const animals = [1, 2, 3, 4, 5].map((id) => ({ id, name: `동물${id}`, state: 'ACTIVE' as const }));
+  const once = settleAt([74], { ark, animals });
+  const twice = settleAt([73, 74], { ark, animals });
+  const states = (r: typeof once) => r.animals.map((a) => a.state);
+  assert.deepEqual(states(once), ['LEFT', 'LEFT', 'LEFT', 'ACTIVE', 'ACTIVE']);
+  assert.deepEqual(states(twice), states(once));
+});
+
+test('방전 96시간: 4번째 동물이 동면 후 바로 떠남, 5번째는 남음 (24시간마다 1마리)', () => {
+  const ark = { energy: 0, maxEnergy: 20000, status: 'BLACKOUT' as const, powerSaving: false, blackoutSince: T0 };
+  const animals = [1, 2, 3, 4, 5].map((id) => ({ id, name: `동물${id}`, state: 'ACTIVE' as const }));
+  const once = settleAt([97], { ark, animals });
+  const often = settleAt([73, 80, 90, 97], { ark, animals });
+  const states = (r: typeof once) => r.animals.map((a) => a.state);
+  assert.deepEqual(states(once), ['LEFT', 'LEFT', 'LEFT', 'LEFT', 'ACTIVE']);
+  assert.deepEqual(states(often), states(once));
+});
+
+test('이전 방전 때 떠난 동물은 이번 방전의 동면 수에 세지 않음', () => {
+  const blackoutSince = new Date(T0.getTime() + 100 * H);
+  const ark = { energy: 0, maxEnergy: 20000, status: 'BLACKOUT' as const, powerSaving: false, blackoutSince };
+  const r = settle(
+    base({
+      ark,
+      lastSettledAt: blackoutSince,
+      now: new Date(blackoutSince.getTime() + 25 * H),
+      animals: [
+        { id: 1, name: '수달', state: 'LEFT', stateChangedAt: T0 }, // 지난 방전 때 떠남
+        { id: 2, name: '산양', state: 'ACTIVE' },
+      ],
+    }),
+  );
+  assert.deepEqual(r.summary.animalChanges.map((c) => [c.name, c.to]), [['산양', 'DORMANT']]);
+});
+
 test('이미 정산한 구간과 겹치는 걸음은 거부', () => {
   const r = settle(
     base({

@@ -46,6 +46,7 @@ interface AnimalRow extends RowDataPacket {
   sprite_path: string | null;
   state: AnimalState;
   affinity: number;
+  state_changed_at: Date;
 }
 
 // ---------------------------------------------------------------------------
@@ -59,7 +60,7 @@ async function loadUser(conn: Conn, userId: number, lock = false) {
   const [arks] = await conn.query<ArkRow[]>(`SELECT * FROM TB_ARK WHERE user_id = ?${forUpdate}`, [userId]);
   if (!arks[0]) throw new AppError(404, 'ARK_NOT_FOUND', '방주 정보가 없습니다.');
   const [animals] = await conn.query<AnimalRow[]>(
-    `SELECT ua.user_animal_id, ua.animal_id, ua.state, ua.affinity,
+    `SELECT ua.user_animal_id, ua.animal_id, ua.state, ua.affinity, ua.state_changed_at,
             d.name, d.description, d.rarity, d.sprite_path
        FROM TB_USER_ANIMAL ua JOIN TB_ANIMAL_DICT d ON d.animal_id = ua.animal_id
       WHERE ua.user_id = ?
@@ -166,7 +167,13 @@ async function settleLocked(
       powerSaving: !!ark.power_saving,
       blackoutSince: ark.blackout_since,
     },
-    animals: animals.filter((a) => a.state !== 'LEFT').map((a) => ({ id: a.user_animal_id, name: a.name, state: a.state })),
+    // LEFT 동물도 넘긴다: 이번 방전 중에 떠난 동물을 동면 마리 수에 세야 하기 때문 (엔진이 LEFT는 바꾸지 않음)
+    animals: animals.map((a) => ({
+      id: a.user_animal_id,
+      name: a.name,
+      state: a.state,
+      stateChangedAt: a.state_changed_at,
+    })),
   });
 
   await conn.query(
@@ -175,7 +182,8 @@ async function settleLocked(
   );
   await conn.query(
     `UPDATE TB_USER SET last_settled_at = ?, last_step_sync_at = ?, total_steps = total_steps + ? WHERE user_id = ?`,
-    [now, result.lastStepSyncAt, result.acceptedSteps, userId],
+    // last_settled_at은 now가 아니라 settledUntil: 1unit 미만 자투리 시간을 다음 정산으로 넘긴다
+    [result.settledUntil, result.lastStepSyncAt, result.acceptedSteps, userId],
   );
   for (const c of result.summary.animalChanges) {
     await conn.query(`UPDATE TB_USER_ANIMAL SET state = ?, state_changed_at = ? WHERE user_animal_id = ?`, [
@@ -329,6 +337,11 @@ export async function debugAdvance(userId: number, hours: number): Promise<SyncR
     );
     await conn.query(
       'UPDATE TB_ENERGY_LOG SET created_at = DATE_SUB(created_at, INTERVAL ? MINUTE) WHERE user_id = ?',
+      [Math.round(hours * 60), userId],
+    );
+    // 동물 상태 변경 시각도 함께 당긴다 (이번 방전 중 이탈 여부를 blackout_since와 비교하기 때문)
+    await conn.query(
+      'UPDATE TB_USER_ANIMAL SET state_changed_at = DATE_SUB(state_changed_at, INTERVAL ? MINUTE) WHERE user_id = ?',
       [Math.round(hours * 60), userId],
     );
     const summary = await settleLocked(conn, userId, new Date(), null);
