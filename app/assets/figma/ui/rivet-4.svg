@@ -1,0 +1,9 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="4" height="4" viewBox="0 0 4 4" fill="none" xmlns="http://www.w3.org/2000/svg">
+<circle id="Ellipse" cx="2" cy="2" r="1.5" fill="url(#paint0_linear_0_39)" stroke="#141912"/>
+<defs>
+<linearGradient id="paint0_linear_0_39" x1="2" y1="0" x2="2" y2="4" gradientUnits="userSpaceOnUse">
+<stop stop-color="#727662"/>
+<stop offset="1" stop-color="#272D25"/>
+</linearGradient>
+</defs>
+</svg>
